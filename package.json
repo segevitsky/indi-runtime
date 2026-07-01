@@ -1,0 +1,41 @@
+{
+  "name": "indi-runtime",
+  "version": "0.0.3",
+  "type": "module",
+  "description": "Indi runtime SDK for API monitoring in production",
+  "main": "./dist/indi-runtime.cjs",
+  "module": "./dist/indi-runtime.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/indi-runtime.js",
+      "require": "./dist/indi-runtime.cjs"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --declaration --emitDeclarationOnly --outDir dist && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@types/node": "^25.2.3",
+    "jsdom": "^28.0.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.1",
+    "vitest": "^4.0.18"
+  },
+  "keywords": [
+    "api",
+    "monitoring",
+    "schema",
+    "validation",
+    "runtime"
+  ],
+  "license": "MIT"
+}
