@@ -150,6 +150,48 @@ describe('createAggregator', () => {
       expect(agg.get('/api/orders', 'GET')!.duplicateCount).toBe(0);
     });
 
+    it('does not flag two calls to the same endpoint with different query params as duplicates', () => {
+      let clock = 0;
+      const agg = createAggregator({ duplicateWindowMs: 1000, now: () => clock });
+      agg.record('/api/search?q=cats', 'GET', 200, 10); // t=0
+      clock = 100;
+      agg.record('/api/search?q=dogs', 'GET', 200, 10); // different query, well within the window
+
+      expect(agg.get('/api/search', 'GET')!.duplicateCount).toBe(0);
+    });
+
+    it('flags two calls with the same query params, regardless of param order, as a duplicate', () => {
+      let clock = 0;
+      const agg = createAggregator({ duplicateWindowMs: 1000, now: () => clock });
+      agg.record('/api/search?q=cats&limit=10', 'GET', 200, 10); // t=0
+      clock = 100;
+      agg.record('/api/search?limit=10&q=cats', 'GET', 200, 10); // same params, reordered
+
+      expect(agg.get('/api/search', 'GET')!.duplicateCount).toBe(1);
+    });
+
+    it('flags two calls with identical query params as a duplicate, same as no query at all', () => {
+      let clock = 0;
+      const agg = createAggregator({ duplicateWindowMs: 1000, now: () => clock });
+      agg.record('/api/search?q=cats', 'GET', 200, 10); // t=0
+      clock = 100;
+      agg.record('/api/search?q=cats', 'GET', 200, 10);
+
+      expect(agg.get('/api/search', 'GET')!.duplicateCount).toBe(1);
+    });
+
+    it('still groups endpoint stats coarsely regardless of query params', () => {
+      const agg = createAggregator();
+      agg.record('/api/search?q=cats', 'GET', 200, 10);
+      agg.record('/api/search?q=dogs', 'GET', 200, 10);
+      agg.record('/api/search', 'GET', 200, 10);
+
+      // All three collapse into one EndpointStats row — query-param granularity belongs to
+      // duplicate detection only, not endpoint aggregation.
+      expect(agg.getAll()).toHaveLength(1);
+      expect(agg.get('/api/search', 'GET')!.callCount).toBe(3);
+    });
+
     it('bounds the signature map with a FIFO cap', () => {
       let clock = 0;
       const agg = createAggregator({ maxSignatures: 2, now: () => clock++ });

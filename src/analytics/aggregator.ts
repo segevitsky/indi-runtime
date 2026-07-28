@@ -8,9 +8,47 @@
  *
  * Only `(url, method, status, responseTime)` ever enters here — never a response
  * body — so no field can carry PII.
+ *
+ * Duplicate-detection match rule (locked spec): HTTP method + normalized URL + sorted query
+ * params. Query param values are hashed (djb2, non-cryptographic) into the in-memory signature
+ * used only for the duplicate-window comparison below — never stored beyond the bounded FIFO
+ * cache, never transmitted, and never part of `EndpointStats` (which stays grouped by templated
+ * endpoint + method only, unaffected — query-param-level granularity belongs in duplicate
+ * detection, not endpoint aggregation). Body-hash matching for non-GET requests is a known,
+ * deliberate gap: it needs request-body capture, which this SDK doesn't currently read (only
+ * response bodies are read, for schema learning) — a larger, separate change, not silently
+ * dropped from the spec.
  */
 import type { AggregatorOptions, EndpointStats, StatusClass, StatusCounts } from './types.ts';
 import { templatePath } from './url-template.ts';
+
+/** Sorted `key=value&...` query string (values included, for signature purposes only — never
+ * stored or transmitted beyond the immediate hash below), or '' if there's no query string. */
+function extractSortedQuery(url: string): string {
+  const queryStart = url.indexOf('?');
+  if (queryStart === -1) return '';
+  const queryString = url.slice(queryStart + 1).split('#')[0];
+  if (!queryString) return '';
+  try {
+    const params = new URLSearchParams(queryString);
+    return Array.from(params.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${k}=${v}`)
+      .join('&');
+  } catch {
+    return '';
+  }
+}
+
+/** Simple, fast, non-cryptographic string hash (djb2) — compresses a normalized query string into
+ * a short signature component. Not a security primitive; only needs to detect equality. */
+function hashString(s: string): string {
+  let hash = 5381;
+  for (let i = 0; i < s.length; i++) {
+    hash = (hash * 33) ^ s.charCodeAt(i);
+  }
+  return (hash >>> 0).toString(36);
+}
 
 /** Upper bounds (ms) for the latency histogram. A trailing overflow bucket catches the rest. */
 export const LATENCY_BUCKET_BOUNDS = [10, 25, 50, 100, 250, 500, 1000, 2500, 5000] as const;
@@ -90,7 +128,12 @@ export function createAggregator(options: AggregatorOptions = {}): Aggregator {
     const upperMethod = method.toUpperCase();
     const key = keyFor(endpoint, upperMethod);
     const t = now();
-    const isDuplicate = checkDuplicate(key, t);
+    // Duplicate detection is more specific than endpoint aggregation: two calls to the same
+    // endpoint with different query params aren't the same request, even though they group into
+    // the same EndpointStats row. `key` (used for stats below) intentionally stays coarse.
+    const querySignature = hashString(extractSortedQuery(url));
+    const duplicateSignature = querySignature ? `${key}?${querySignature}` : key;
+    const isDuplicate = checkDuplicate(duplicateSignature, t);
 
     let entry = stats.get(key);
     if (entry) {
