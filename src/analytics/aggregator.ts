@@ -18,6 +18,13 @@
  * deliberate gap: it needs request-body capture, which this SDK doesn't currently read (only
  * response bodies are read, for schema learning) — a larger, separate change, not silently
  * dropped from the spec.
+ *
+ * This module's `duplicateCount` is the bug-level signal only (this file's `duplicateWindowMs`,
+ * default 1000ms). Polling auto-detection and the accidental/rage-retrigger/iterative
+ * classification of within-session repeats are computed entirely server-side (indi-web,
+ * src/journeys/pollingAndClassification.ts) from the ordered session trace this SDK already
+ * ships — no SDK-side changes were needed for either, since the trace already carries the exact
+ * per-event timing (tOffsetMs/durMs) both features are built on.
  */
 import type { AggregatorOptions, EndpointStats, StatusClass, StatusCounts } from './types.ts';
 import { templatePath } from './url-template.ts';
