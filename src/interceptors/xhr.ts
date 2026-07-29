@@ -1,4 +1,5 @@
 import type { InterceptedResponse, InterceptCallback, InterceptDeps } from '../types.ts';
+import { hashRequestBody } from '../analytics/body-hash.ts';
 
 let OriginalXHR: typeof XMLHttpRequest | null = null;
 let interceptCallback: InterceptCallback | null = null;
@@ -48,11 +49,12 @@ export function patchXHR(callback: InterceptCallback, deps: InterceptDeps): void
     xhr.send = function (body?: Document | XMLHttpRequestBodyInit | null) {
       startTime = performance.now();
       pageAtStart = deps.getCurrentPage();
-      token = deps.pendingRequests.start(url, method, pageAtStart, startTime);
+      const bodyHash = hashRequestBody(body ?? null);
+      token = deps.pendingRequests.start(url, method, pageAtStart, startTime, bodyHash);
 
       xhr.addEventListener('load', function () {
         try {
-          inspectXHRResponse(xhr, url, method, startTime, pageAtStart, token!);
+          inspectXHRResponse(xhr, url, method, startTime, pageAtStart, token!, bodyHash);
         } catch {
           // Silently ignore inspection errors
         }
@@ -93,7 +95,8 @@ function inspectXHRResponse(
   method: string,
   startTime: number,
   pageAtStart: string | null,
-  token: symbol
+  token: symbol,
+  bodyHash: string | null
 ): void {
   if (!interceptCallback || !interceptDeps) {
     return;
@@ -131,6 +134,7 @@ function inspectXHRResponse(
     contentType,
     page: pageAtStart,
     abandoned,
+    bodyHash,
   };
 
   interceptCallback(intercepted);

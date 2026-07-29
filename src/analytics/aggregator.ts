@@ -48,8 +48,9 @@ function extractSortedQuery(url: string): string {
 }
 
 /** Simple, fast, non-cryptographic string hash (djb2) — compresses a normalized query string into
- * a short signature component. Not a security primitive; only needs to detect equality. */
-function hashString(s: string): string {
+ * a short signature component. Not a security primitive; only needs to detect equality. Exported
+ * for reuse by body-hash.ts, which needs the exact same equality-only hashing for request bodies. */
+export function hashString(s: string): string {
   let hash = 5381;
   for (let i = 0; i < s.length; i++) {
     hash = (hash * 33) ^ s.charCodeAt(i);

@@ -13,6 +13,7 @@ export interface PendingRequestEntry {
   method: string;
   page: string | null;
   startTime: number;
+  bodyHash: string | null;
 }
 
 interface TrackedEntry extends PendingRequestEntry {
@@ -24,7 +25,7 @@ interface TrackedEntry extends PendingRequestEntry {
 
 export interface PendingRequestTracker {
   /** Call at request start. Returns a token to pass to `complete()` later. */
-  start(url: string, method: string, page: string | null, startTime: number): symbol;
+  start(url: string, method: string, page: string | null, startTime: number, bodyHash: string | null): symbol;
   /** Call at request completion. Returns undefined if the token is unknown (evicted). Returns
    * `alreadyReportedAbandoned: true` if this request was already swept as abandoned — the caller
    * should skip recording it again. */
@@ -41,13 +42,19 @@ export function createPendingRequestTracker(options: { maxPending?: number } = {
   const maxPending = options.maxPending ?? DEFAULT_MAX_PENDING_REQUESTS;
   const pending = new Map<symbol, TrackedEntry>();
 
-  function start(url: string, method: string, page: string | null, startTime: number): symbol {
+  function start(
+    url: string,
+    method: string,
+    page: string | null,
+    startTime: number,
+    bodyHash: string | null
+  ): symbol {
     const token = Symbol('pending-request');
     if (pending.size >= maxPending) {
       const oldest = pending.keys().next().value;
       if (oldest !== undefined) pending.delete(oldest);
     }
-    pending.set(token, { url, method, page, startTime, reported: false });
+    pending.set(token, { url, method, page, startTime, bodyHash, reported: false });
     return token;
   }
 
@@ -63,7 +70,13 @@ export function createPendingRequestTracker(options: { maxPending?: number } = {
     for (const entry of pending.values()) {
       if (entry.reported) continue;
       entry.reported = true;
-      results.push({ url: entry.url, method: entry.method, page: entry.page, startTime: entry.startTime });
+      results.push({
+        url: entry.url,
+        method: entry.method,
+        page: entry.page,
+        startTime: entry.startTime,
+        bodyHash: entry.bodyHash,
+      });
     }
     return results;
   }

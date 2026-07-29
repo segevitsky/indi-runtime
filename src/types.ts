@@ -72,6 +72,10 @@ export interface InterceptedResponse {
   /** True if the frontend route changed between this request's start and its completion — the
    * response arrived, but the user had already left the screen that triggered it. */
   abandoned: boolean;
+  /** Non-cryptographic hash of the request body (see analytics/body-hash.ts), or null for GETs and
+   * unreadable body shapes — lets server-side journey mining detect the same file/payload being
+   * resubmitted, without this SDK ever storing or transmitting the actual content. */
+  bodyHash: string | null;
 }
 
 export type InterceptCallback = (response: InterceptedResponse) => void;

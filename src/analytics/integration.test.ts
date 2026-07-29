@@ -147,6 +147,25 @@ describe('analytics wiring (M2.3)', () => {
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
   });
 
+  it('hashes the request body and records it on the trace event, equal for a resubmitted body', async () => {
+    indi.init({});
+    await fetch('/api/candidates/1/ai-screen', { method: 'POST', body: JSON.stringify({ file: 'resume.pdf' }) });
+    await fetch('/api/candidates/1/ai-screen', { method: 'POST', body: JSON.stringify({ file: 'resume.pdf' }) });
+    await fetch('/api/candidates/1/ai-screen', { method: 'POST', body: JSON.stringify({ file: 'other.pdf' }) });
+
+    const hashes = indi.getTrace()!.events.map((e) => e.bodyHash);
+    expect(hashes[0]).not.toBeNull();
+    expect(hashes[0]).toBe(hashes[1]); // same body resubmitted
+    expect(hashes[2]).not.toBe(hashes[0]); // different body
+  });
+
+  it('records a null bodyHash for GET requests', async () => {
+    indi.init({});
+    await fetch('/api/users/1');
+
+    expect(indi.getTrace()!.events[0].bodyHash).toBeNull();
+  });
+
   it('clears analytics state on destroy', async () => {
     indi.init({});
     await fetch('/api/users/1');

@@ -1,4 +1,5 @@
 import type { InterceptedResponse, InterceptCallback, InterceptDeps } from '../types.ts';
+import { hashRequestBody } from '../analytics/body-hash.ts';
 
 let originalFetch: typeof fetch | null = null;
 let interceptCallback: InterceptCallback | null = null;
@@ -28,8 +29,9 @@ export function patchFetch(callback: InterceptCallback, deps: InterceptDeps): vo
     const startTime = performance.now();
     const url = getUrl(input);
     const method = init?.method ?? 'GET';
+    const bodyHash = hashRequestBody(init?.body ?? null);
     const pageAtStart = deps.getCurrentPage();
-    const token = deps.pendingRequests.start(url, method, pageAtStart, startTime);
+    const token = deps.pendingRequests.start(url, method, pageAtStart, startTime, bodyHash);
 
     let response: Response;
     try {
@@ -39,7 +41,7 @@ export function patchFetch(callback: InterceptCallback, deps: InterceptDeps): vo
     }
 
     try {
-      await inspectResponse(response.clone(), url, method, startTime, pageAtStart, token);
+      await inspectResponse(response.clone(), url, method, startTime, pageAtStart, token, bodyHash);
     } catch {
       // Silently ignore inspection errors - don't affect the app
     }
@@ -73,7 +75,8 @@ async function inspectResponse(
   method: string,
   startTime: number,
   pageAtStart: string | null,
-  token: symbol
+  token: symbol,
+  bodyHash: string | null
 ): Promise<void> {
   if (!interceptCallback || !interceptDeps) {
     return;
@@ -111,6 +114,7 @@ async function inspectResponse(
     contentType,
     page: pageAtStart,
     abandoned,
+    bodyHash,
   };
 
   interceptCallback(intercepted);

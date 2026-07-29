@@ -30,6 +30,9 @@ export interface SequenceEvent {
    * arrived after the user had already left the screen that triggered it — "answers delivered to
    * an empty room." */
   abandoned: boolean;
+  /** Hash of the request body (see body-hash.ts), or null for GETs/unreadable bodies — lets
+   * server-side journey mining detect the same file/payload resubmitted within a session. */
+  bodyHash: string | null;
 }
 
 export interface SessionTrace {
@@ -54,7 +57,8 @@ export interface SequenceRecorder {
     responseTime: number,
     sessionId: string | null,
     page?: string | null,
-    abandoned?: boolean
+    abandoned?: boolean,
+    bodyHash?: string | null
   ): void;
   /** Current trace, or null if no active session. */
   getTrace(): SessionTrace | null;
@@ -87,7 +91,8 @@ export function createSequenceRecorder(options: SequenceRecorderOptions = {}): S
     responseTime: number,
     incomingSessionId: string | null,
     page: string | null = null,
-    abandoned = false
+    abandoned = false,
+    bodyHash: string | null = null
   ): void {
     if (incomingSessionId === null) return; // journeys disabled — record nothing
 
@@ -111,6 +116,7 @@ export function createSequenceRecorder(options: SequenceRecorderOptions = {}): S
       // Idempotent on an already-matched route pattern (e.g. `/employee/:id/edit`).
       page: page ? templatePath(page, rules) : null,
       abandoned,
+      bodyHash,
     });
   }
 

@@ -247,7 +247,16 @@ function sweepAbandonedRequests(): void {
   const entries = pendingRequests.sweepAbandoned();
   for (const entry of entries) {
     const sid = sessionMgr ? sessionMgr.touch() : null;
-    sequenceRec.record(entry.url, entry.method, 0, performance.now() - entry.startTime, sid, entry.page, true);
+    sequenceRec.record(
+      entry.url,
+      entry.method,
+      0,
+      performance.now() - entry.startTime,
+      sid,
+      entry.page,
+      true,
+      entry.bodyHash
+    );
   }
 }
 
@@ -274,7 +283,8 @@ function handleInterceptedResponse(response: InterceptedResponse): void {
       response.responseTime,
       sid,
       response.page,
-      response.abandoned
+      response.abandoned,
+      response.bodyHash
     );
   }
 
