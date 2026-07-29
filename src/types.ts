@@ -1,4 +1,5 @@
 import type { PathRule } from './analytics/url-template.ts';
+import type { PendingRequestTracker } from './analytics/pendingRequests.ts';
 
 export interface IndiConfig {
   apiKey?: string;
@@ -22,6 +23,13 @@ export interface IndiConfig {
   sessionEndpoint?: string;
   /** How often (ms) analytics snapshots flush. */
   analyticsFlushIntervalMs?: number;
+  /**
+   * Returns the current frontend route pattern for journey `page` capture — wire this to your
+   * router's matched route (e.g. React Router's `matchRoutes`) so `page` is `/employee/:id/edit`
+   * rather than a raw URL. If omitted, the SDK falls back to templating `window.location.pathname`.
+   * The returned value is templated regardless, so raw IDs/tokens never leak.
+   */
+  getCurrentRoute?: () => string | null | undefined;
   /**
    * Scrub potential PII from outgoing violation reports: template the endpoint URL
    * (drop query strings and path IDs) and redact any accidental data values in
@@ -58,9 +66,23 @@ export interface InterceptedResponse {
   responseTime: number;
   body: unknown;
   contentType: string | null;
+  /** The frontend route this request was fired from — captured at request start, not completion,
+   * so it names the originating screen even if the user has since navigated elsewhere. */
+  page: string | null;
+  /** True if the frontend route changed between this request's start and its completion — the
+   * response arrived, but the user had already left the screen that triggered it. */
+  abandoned: boolean;
 }
 
 export type InterceptCallback = (response: InterceptedResponse) => void;
+
+/** What the fetch/xhr interceptors need to detect abandonment: the current frontend route (to
+ * compare at request-start vs. request-completion) and the shared in-flight-request tracker (so a
+ * global unload listener can see what these per-request closures haven't finished yet). */
+export interface InterceptDeps {
+  getCurrentPage: () => string | null;
+  pendingRequests: PendingRequestTracker;
+}
 
 // Schema types (simple - used for type detection)
 export type PrimitiveType = 'string' | 'number' | 'boolean' | 'null' | 'undefined';

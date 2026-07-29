@@ -24,6 +24,12 @@ export interface SequenceEvent {
   tOffsetMs: number;
   /** Response time in ms. */
   durMs: number;
+  /** Templated frontend route the call fired from, e.g. `/employee/:id/edit`. Null if unknown. */
+  page: string | null;
+  /** True if the tab closed / navigated away while this was still in flight, or the response
+   * arrived after the user had already left the screen that triggered it — "answers delivered to
+   * an empty room." */
+  abandoned: boolean;
 }
 
 export interface SessionTrace {
@@ -41,7 +47,15 @@ export interface SequenceRecorderOptions {
 }
 
 export interface SequenceRecorder {
-  record(url: string, method: string, status: number, responseTime: number, sessionId: string | null): void;
+  record(
+    url: string,
+    method: string,
+    status: number,
+    responseTime: number,
+    sessionId: string | null,
+    page?: string | null,
+    abandoned?: boolean
+  ): void;
   /** Current trace, or null if no active session. */
   getTrace(): SessionTrace | null;
   /** Return the current trace and clear its events (session continues). */
@@ -71,7 +85,9 @@ export function createSequenceRecorder(options: SequenceRecorderOptions = {}): S
     method: string,
     status: number,
     responseTime: number,
-    incomingSessionId: string | null
+    incomingSessionId: string | null,
+    page: string | null = null,
+    abandoned = false
   ): void {
     if (incomingSessionId === null) return; // journeys disabled — record nothing
 
@@ -91,6 +107,10 @@ export function createSequenceRecorder(options: SequenceRecorderOptions = {}): S
       status,
       tOffsetMs: t - startedAt,
       durMs: responseTime,
+      // Template the page the same way as API paths so raw IDs / query strings never leak.
+      // Idempotent on an already-matched route pattern (e.g. `/employee/:id/edit`).
+      page: page ? templatePath(page, rules) : null,
+      abandoned,
     });
   }
 

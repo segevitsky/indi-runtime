@@ -21,6 +21,7 @@ import { templatePath } from './analytics/url-template.ts';
 import { createAggregator, type Aggregator } from './analytics/aggregator.ts';
 import { createSessionManager, isDoNotTrackEnabled, type SessionManager } from './analytics/session.ts';
 import { createSequenceRecorder, type SequenceRecorder, type SessionTrace } from './analytics/sequence.ts';
+import { createPendingRequestTracker, type PendingRequestTracker } from './analytics/pendingRequests.ts';
 import { createFlowRegistry, type FlowRegistry } from './analytics/flows.ts';
 import { getFieldPresence } from './analytics/presence.ts';
 import {
@@ -52,6 +53,7 @@ let aggregator: Aggregator | null = null;
 let sessionMgr: SessionManager | null = null;
 let sequenceRec: SequenceRecorder | null = null;
 let flowRegistry: FlowRegistry | null = null;
+let pendingRequests: PendingRequestTracker | null = null;
 
 // Bounded debug buffers. These retain the most recent records for inspection/testing;
 // they are capped so a long-lived production tab can't leak memory by accumulating every
@@ -224,6 +226,37 @@ function presenceForEndpoint(endpoint: string, method: string): Record<string, u
   return null;
 }
 
+/**
+ * The raw frontend route/path the current call is firing from. Prefers the app-supplied route
+ * pattern (config.getCurrentRoute); falls back to window.location.pathname. Returned raw — the
+ * sequence recorder templates it (strips query/IDs) before storing.
+ */
+function currentPage(): string | null {
+  const fromConfig = config.getCurrentRoute?.();
+  if (fromConfig) return fromConfig;
+  if (typeof window !== 'undefined' && window.location) return window.location.pathname;
+  return null;
+}
+
+/** Requests still in flight when the tab closes/backgrounds will likely never reach
+ * handleInterceptedResponse at all (the browser aborts them) — so this proactively records them as
+ * abandoned rather than waiting for a completion that may never come. Status 0 is the sentinel for
+ * "no response was ever observed." */
+function sweepAbandonedRequests(): void {
+  if (!pendingRequests || !sequenceRec) return;
+  const entries = pendingRequests.sweepAbandoned();
+  for (const entry of entries) {
+    const sid = sessionMgr ? sessionMgr.touch() : null;
+    sequenceRec.record(entry.url, entry.method, 0, performance.now() - entry.startTime, sid, entry.page, true);
+  }
+}
+
+function onAbandonmentVisibilityChange(): void {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    sweepAbandonedRequests();
+  }
+}
+
 function handleInterceptedResponse(response: InterceptedResponse): void {
   pushCapped(interceptedResponses, response);
 
@@ -234,7 +267,15 @@ function handleInterceptedResponse(response: InterceptedResponse): void {
   }
   if (sequenceRec) {
     const sid = sessionMgr ? sessionMgr.touch() : null;
-    sequenceRec.record(response.url, response.method, response.status, response.responseTime, sid);
+    sequenceRec.record(
+      response.url,
+      response.method,
+      response.status,
+      response.responseTime,
+      sid,
+      response.page,
+      response.abandoned
+    );
   }
 
   const watchResult = findWatchConfig(response.url, response.method);
@@ -437,9 +478,16 @@ export const indi = {
     sessionMgr = createSessionManager({ persist: options.persistSessions, disabled: sessionsDisabled });
     sequenceRec = createSequenceRecorder({ rules });
     flowRegistry = createFlowRegistry(rules);
+    pendingRequests = createPendingRequestTracker();
 
-    patchFetch(handleInterceptedResponse);
-    patchXHR(handleInterceptedResponse);
+    const interceptDeps = { getCurrentPage: currentPage, pendingRequests };
+    patchFetch(handleInterceptedResponse, interceptDeps);
+    patchXHR(handleInterceptedResponse, interceptDeps);
+
+    if (typeof globalThis.addEventListener === 'function') {
+      globalThis.addEventListener('pagehide', sweepAbandonedRequests);
+      globalThis.addEventListener('visibilitychange', onAbandonmentVisibilityChange);
+    }
 
     // Initialize reporters if teamId is provided
     if (options.teamId) {
@@ -472,6 +520,10 @@ export const indi = {
     destroySessionReporter();
     unpatchFetch();
     unpatchXHR();
+    if (typeof globalThis.removeEventListener === 'function') {
+      globalThis.removeEventListener('pagehide', sweepAbandonedRequests);
+      globalThis.removeEventListener('visibilitychange', onAbandonmentVisibilityChange);
+    }
     config = {};
     watchedEndpoints.clear();
     learningStates.clear();
@@ -485,6 +537,7 @@ export const indi = {
     flowRegistry?.clear();
     flowRegistry = null;
     sessionMgr = null;
+    pendingRequests = null;
     sampledRequestCount = 0;
     skippedRequestCount = 0;
     randomFn = Math.random;

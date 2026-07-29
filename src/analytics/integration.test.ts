@@ -77,6 +77,76 @@ describe('analytics wiring (M2.3)', () => {
     // The flow registry matches this trace (verified directly through the reporter elsewhere).
   });
 
+  it('captures the page from config.getCurrentRoute on each event', async () => {
+    let route = '/dashboard';
+    indi.init({ getCurrentRoute: () => route });
+    await fetch('/api/people/1');
+    route = '/org-chart';
+    await fetch('/api/people/2');
+
+    const pages = indi.getTrace()!.events.map((e) => e.page);
+    expect(pages).toEqual(['/dashboard', '/org-chart']);
+  });
+
+  it('falls back to a templated window.location.pathname when no route hook is set', async () => {
+    window.history.pushState({}, '', '/employee/98765/edit');
+    indi.init({});
+    await fetch('/api/people/1');
+
+    const page = indi.getTrace()!.events[0].page!;
+    expect(page).toBe('/employee/:id/edit'); // templated — raw ID stripped
+    expect(page).not.toContain('98765');
+    window.history.pushState({}, '', '/'); // restore
+  });
+
+  it('flags a call as abandoned when the SPA route changes before the response arrives', async () => {
+    let route = '/generate';
+    let resolveFetch!: (r: Response) => void;
+    mockFetch.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        })
+    );
+
+    indi.init({ getCurrentRoute: () => route });
+    const pending = fetch('/api/generate', { method: 'POST' });
+
+    route = '/billing'; // user navigated away while the request was still in flight
+    resolveFetch(new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } }));
+    await pending;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const events = indi.getTrace()!.events;
+    expect(events).toHaveLength(1);
+    expect(events[0].abandoned).toBe(true);
+    expect(events[0].page).toBe('/generate'); // recorded against the originating screen, not where it landed later
+  });
+
+  it('does not flag a call as abandoned when the route stays the same', async () => {
+    indi.init({ getCurrentRoute: () => '/generate' });
+    await fetch('/api/generate', { method: 'POST' });
+
+    expect(indi.getTrace()!.events[0].abandoned).toBe(false);
+  });
+
+  it('records a still-in-flight request as abandoned when the tab is hidden before it resolves', async () => {
+    mockFetch.mockImplementationOnce(() => new Promise<Response>(() => {})); // never resolves
+
+    indi.init({ getCurrentRoute: () => '/generate' });
+    void fetch('/api/generate', { method: 'POST' });
+
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    globalThis.dispatchEvent(new Event('visibilitychange'));
+
+    const events = indi.getTrace()!.events;
+    expect(events).toHaveLength(1);
+    expect(events[0].abandoned).toBe(true);
+    expect(events[0].status).toBe(0); // no response was ever observed
+
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+  });
+
   it('clears analytics state on destroy', async () => {
     indi.init({});
     await fetch('/api/users/1');

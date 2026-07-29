@@ -1,7 +1,8 @@
-import type { InterceptedResponse, InterceptCallback } from '../types.ts';
+import type { InterceptedResponse, InterceptCallback, InterceptDeps } from '../types.ts';
 
 let OriginalXHR: typeof XMLHttpRequest | null = null;
 let interceptCallback: InterceptCallback | null = null;
+let interceptDeps: InterceptDeps | null = null;
 
 export function getOriginalXHR(): typeof XMLHttpRequest | null {
   return OriginalXHR;
@@ -11,13 +12,14 @@ export function isXHRPatched(): boolean {
   return OriginalXHR !== null;
 }
 
-export function patchXHR(callback: InterceptCallback): void {
+export function patchXHR(callback: InterceptCallback, deps: InterceptDeps): void {
   if (OriginalXHR !== null) {
     return;
   }
 
   OriginalXHR = window.XMLHttpRequest;
   interceptCallback = callback;
+  interceptDeps = deps;
 
   const original = OriginalXHR;
 
@@ -26,6 +28,8 @@ export function patchXHR(callback: InterceptCallback): void {
     let method = 'GET';
     let url = '';
     let startTime = 0;
+    let pageAtStart: string | null = null;
+    let token: symbol | null = null;
 
     const originalOpen = xhr.open.bind(xhr);
     xhr.open = function (
@@ -43,10 +47,12 @@ export function patchXHR(callback: InterceptCallback): void {
     const originalSend = xhr.send.bind(xhr);
     xhr.send = function (body?: Document | XMLHttpRequestBodyInit | null) {
       startTime = performance.now();
+      pageAtStart = deps.getCurrentPage();
+      token = deps.pendingRequests.start(url, method, pageAtStart, startTime);
 
       xhr.addEventListener('load', function () {
         try {
-          inspectXHRResponse(xhr, url, method, startTime);
+          inspectXHRResponse(xhr, url, method, startTime, pageAtStart, token!);
         } catch {
           // Silently ignore inspection errors
         }
@@ -77,6 +83,7 @@ export function unpatchXHR(): void {
     window.XMLHttpRequest = OriginalXHR;
     OriginalXHR = null;
     interceptCallback = null;
+    interceptDeps = null;
   }
 }
 
@@ -84,11 +91,22 @@ function inspectXHRResponse(
   xhr: XMLHttpRequest,
   url: string,
   method: string,
-  startTime: number
+  startTime: number,
+  pageAtStart: string | null,
+  token: symbol
 ): void {
-  if (!interceptCallback) {
+  if (!interceptCallback || !interceptDeps) {
     return;
   }
+
+  const completion = interceptDeps.pendingRequests.complete(token);
+  if (completion?.alreadyReportedAbandoned) {
+    // Already recorded as abandoned via the unload sweep — skip to avoid double-counting.
+    return;
+  }
+
+  const pageAtCompletion = interceptDeps.getCurrentPage();
+  const abandoned = pageAtStart !== null && pageAtCompletion !== null && pageAtStart !== pageAtCompletion;
 
   const responseTime = performance.now() - startTime;
   const contentType = xhr.getResponseHeader('content-type');
@@ -111,6 +129,8 @@ function inspectXHRResponse(
     responseTime,
     body,
     contentType,
+    page: pageAtStart,
+    abandoned,
   };
 
   interceptCallback(intercepted);

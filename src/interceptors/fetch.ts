@@ -1,7 +1,8 @@
-import type { InterceptedResponse, InterceptCallback } from '../types.ts';
+import type { InterceptedResponse, InterceptCallback, InterceptDeps } from '../types.ts';
 
 let originalFetch: typeof fetch | null = null;
 let interceptCallback: InterceptCallback | null = null;
+let interceptDeps: InterceptDeps | null = null;
 
 export function getOriginalFetch(): typeof fetch | null {
   return originalFetch;
@@ -11,13 +12,14 @@ export function isPatched(): boolean {
   return originalFetch !== null;
 }
 
-export function patchFetch(callback: InterceptCallback): void {
+export function patchFetch(callback: InterceptCallback, deps: InterceptDeps): void {
   if (originalFetch !== null) {
     return;
   }
 
   originalFetch = window.fetch;
   interceptCallback = callback;
+  interceptDeps = deps;
 
   window.fetch = async function patchedFetch(
     input: RequestInfo | URL,
@@ -26,6 +28,8 @@ export function patchFetch(callback: InterceptCallback): void {
     const startTime = performance.now();
     const url = getUrl(input);
     const method = init?.method ?? 'GET';
+    const pageAtStart = deps.getCurrentPage();
+    const token = deps.pendingRequests.start(url, method, pageAtStart, startTime);
 
     let response: Response;
     try {
@@ -35,7 +39,7 @@ export function patchFetch(callback: InterceptCallback): void {
     }
 
     try {
-      await inspectResponse(response.clone(), url, method, startTime);
+      await inspectResponse(response.clone(), url, method, startTime, pageAtStart, token);
     } catch {
       // Silently ignore inspection errors - don't affect the app
     }
@@ -49,6 +53,7 @@ export function unpatchFetch(): void {
     window.fetch = originalFetch;
     originalFetch = null;
     interceptCallback = null;
+    interceptDeps = null;
   }
 }
 
@@ -66,11 +71,22 @@ async function inspectResponse(
   clone: Response,
   url: string,
   method: string,
-  startTime: number
+  startTime: number,
+  pageAtStart: string | null,
+  token: symbol
 ): Promise<void> {
-  if (!interceptCallback) {
+  if (!interceptCallback || !interceptDeps) {
     return;
   }
+
+  const completion = interceptDeps.pendingRequests.complete(token);
+  if (completion?.alreadyReportedAbandoned) {
+    // Already recorded as abandoned via the unload sweep — skip to avoid double-counting.
+    return;
+  }
+
+  const pageAtCompletion = interceptDeps.getCurrentPage();
+  const abandoned = pageAtStart !== null && pageAtCompletion !== null && pageAtStart !== pageAtCompletion;
 
   const responseTime = performance.now() - startTime;
   const contentType = clone.headers.get('content-type');
@@ -93,6 +109,8 @@ async function inspectResponse(
     responseTime,
     body,
     contentType,
+    page: pageAtStart,
+    abandoned,
   };
 
   interceptCallback(intercepted);

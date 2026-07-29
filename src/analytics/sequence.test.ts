@@ -24,6 +24,49 @@ describe('createSequenceRecorder', () => {
     });
   });
 
+  describe('page capture', () => {
+    it('stores the page, templated, alongside the event', () => {
+      const rec = createSequenceRecorder({ now: () => 0 });
+      rec.record('/api/people/42', 'GET', 200, 20, 's1', '/employee/42/edit');
+      expect(rec.getTrace()!.events[0].page).toBe('/employee/:id/edit');
+    });
+
+    it('templates a raw page URL so IDs/query strings never leak', () => {
+      const rec = createSequenceRecorder({ now: () => 0 });
+      rec.record('/api/people/42', 'GET', 200, 20, 's1', '/people/98765?token=secret');
+      const page = rec.getTrace()!.events[0].page!;
+      expect(page).toBe('/people/:id');
+      expect(page).not.toContain('98765');
+      expect(page).not.toContain('secret');
+    });
+
+    it('leaves an already-matched route pattern unchanged (idempotent)', () => {
+      const rec = createSequenceRecorder({ now: () => 0 });
+      rec.record('/api/goals/7', 'GET', 200, 20, 's1', '/goals');
+      expect(rec.getTrace()!.events[0].page).toBe('/goals');
+    });
+
+    it('records page as null when none is provided', () => {
+      const rec = createSequenceRecorder({ now: () => 0 });
+      rec.record('/api/x', 'GET', 200, 20, 's1');
+      expect(rec.getTrace()!.events[0].page).toBeNull();
+    });
+  });
+
+  describe('abandoned flag', () => {
+    it('defaults to false when not provided', () => {
+      const rec = createSequenceRecorder({ now: () => 0 });
+      rec.record('/api/x', 'GET', 200, 20, 's1');
+      expect(rec.getTrace()!.events[0].abandoned).toBe(false);
+    });
+
+    it('records true when explicitly passed', () => {
+      const rec = createSequenceRecorder({ now: () => 0 });
+      rec.record('/api/generate', 'POST', 0, 4200, 's1', '/generate', true);
+      expect(rec.getTrace()!.events[0].abandoned).toBe(true);
+    });
+  });
+
   describe('event cap', () => {
     it('enforces the per-session cap and counts dropped events', () => {
       const rec = createSequenceRecorder({ maxEvents: 2, now: () => 0 });
