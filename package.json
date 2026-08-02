@@ -1,6 +1,6 @@
 {
   "name": "indi-runtime",
-  "version": "0.0.3",
+  "version": "0.3.0",
   "type": "module",
   "description": "Indi runtime SDK for API monitoring in production",
   "main": "./dist/indi-runtime.cjs",
